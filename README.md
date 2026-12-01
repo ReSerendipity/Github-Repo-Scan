@@ -28,7 +28,7 @@ Github-Repo-Scan 是一个零运行时依赖的 Node 脚本集：它通过 **gh 
 
 - **一张表看全账号**：CI 通过/失败/运行中、SPDX 许可证、最新 Release、开放 Issue 与 PR、远程/本地分支、Star/Fork、主语言、仓库大小、最近推送——单元格全部可点直达 GitHub。
 - **健康分 0–100**：CI 40 + 新鲜度 30 + Issue 卫生 15 + 发布节奏 15，分 A/B/C/D 档，归档仓自动七折。
-- **增量扫描**：先比对 listing 字段，未变更的仓库直接复用上次快照、不发额外请求；无变更时秒级返回。按住 **Shift** 点"重新扫描"可强制全量。
+- **增量扫描**：先比对 listing 字段与缓存键，未变更且 CI 检查未超过 30 分钟的仓库直接复用上次快照、不发额外请求；缓存键隔离账号、仓库与流量模式，旧快照会自动深扫一次迁移。按住 **Shift** 点"重新扫描"可强制全量。
 - **本地 Git 对照**：遍历本机目录找对应仓库，标注本地有/缺失、本地分支与远程跟踪分支、干净/未提交/领先/落后；支持 `--local-only` 只扫本机。
 - **聚合与钻取**：顶部指标卡 + "CI 失败 / 低健康分 / 未声明许可证 / 无 CI 记录 / 本地缺失"等 chip，点一下即过滤表格；语言分布、Star 排行 Top5、归档分区一键折叠。
 - **纯浏览器交互**：排序、筛选、搜索、明暗主题、命名视图、CSV 导出全部离线可用，偏好存在 localStorage。
@@ -88,7 +88,7 @@ Windows 用户可直接双击 `启动面板.bat`。常用命令：
 - 面向**个人账号**（查询走 `user(login:)`），组织账号暂不支持。
 - 本地服务仅监听 `127.0.0.1`，带跨站来源校验；macOS / Linux / Windows 均可运行，`.bat` 为 Windows 一键启动。
 
-**外部 CLI 最低版本**（本仓不锁版本，但低于下表即不保证行为；括号内为 2026-11-06 实测的验证版本）：
+**外部 CLI 最低版本**（本仓不锁版本、也不做运行时版本强制校验；下表是兼容性承诺，低于它即不保证行为；括号内为 2026-11-06 实测的验证版本）：
 
 | CLI | 最低 | 依据 |
 |---|---|---|
@@ -125,7 +125,7 @@ node scripts/scan.mjs --render-only
 ### 文档与治理
 
 - 架构决策记录：[`docs/adr/0001`](docs/adr/0001-render-architecture.md) · [`0002`](docs/adr/0002-github-fetch-dual-channel.md) · [`0003`](docs/adr/0003-snapshot-committing.md)
-- [模块边界](docs/module-boundaries.md) · [技术债](docs/tech-debt.md) · [发布与回滚治理](docs/release-governance.md) · [AI Agent 契约](docs/agent-contract.md)
+- [模块边界](docs/module-boundaries.md) · [使用说明与字段字典](docs/usage-and-data.md) · [技术债](docs/tech-debt.md) · [发布与回滚治理](docs/release-governance.md) · [AI Agent 契约](docs/agent-contract.md)
 - 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 - 治理规范：[ReSerendipity/.github/governance](https://github.com/ReSerendipity/.github/tree/main/governance)。
 
@@ -151,7 +151,7 @@ It deploys nothing, uses no database, and never writes a token to disk. Scan sna
 
 - **One table for the whole account**: CI pass/fail/running, SPDX license, latest release, open issues & PRs, remote/local branches, stars/forks, primary language, repo size, last push — every cell links to GitHub.
 - **0–100 health score**: CI 40 + freshness 30 + issue hygiene 15 + release cadence 15, graded A/B/C/D; archived repos are discounted to 70%.
-- **Incremental scans**: listing-level diff first; unchanged repos reuse the previous snapshot with zero extra requests — near-instant when nothing changed. Hold **Shift** while clicking "重新扫描" for a forced full scan.
+- **Incremental scans**: listing fields and cache keys are compared first; unchanged repos with a CI check no older than 30 minutes reuse the previous snapshot with zero extra requests. Keys isolate account, repository, and traffic mode; legacy snapshots deep-scan once to migrate. Hold **Shift** while clicking "重新扫描" for a forced full scan.
 - **Local Git cross-check**: walks local directories to match repos, flagging present/missing, local vs. remote-tracking branches, clean/dirty/ahead/behind; `--local-only` scans only local repos.
 - **Aggregate drill-down**: top metric cards + chips for "CI failing / low health / no license / no CI record / local missing" filter the table in one click; language distribution, Star Top-5 and the archived section collapse as needed.
 - **Pure browser UX**: sorting, filtering, search, light/dark theme, named views and CSV export all work offline; preferences persist in localStorage.
@@ -238,7 +238,7 @@ node scripts/scan.mjs --render-only
 ### Docs & Governance
 
 - Architecture decision records: [`docs/adr/0001`](docs/adr/0001-render-architecture.md) · [`0002`](docs/adr/0002-github-fetch-dual-channel.md) · [`0003`](docs/adr/0003-snapshot-committing.md)
-- [Module boundaries](docs/module-boundaries.md) · [Tech debt](docs/tech-debt.md) · [Release & rollback governance](docs/release-governance.md) · [AI agent contract](docs/agent-contract.md)
+- [Module boundaries](docs/module-boundaries.md) · [Usage and data dictionary](docs/usage-and-data.md) · [Tech debt](docs/tech-debt.md) · [Release & rollback governance](docs/release-governance.md) · [AI agent contract](docs/agent-contract.md)
 - See [CHANGELOG.md](CHANGELOG.md) for release history.
 - Governance: [ReSerendipity/.github/governance](https://github.com/ReSerendipity/.github/tree/main/governance).
 

@@ -1,7 +1,7 @@
 // 冒烟测试：node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ciStateOf, relTime, esc, fullTime, renderDashboard, scoreOf, gradeOf, applyJq, parseRemoteUrl, findGitRepos, matchLocalToRemote, applyLocalTotals, fmtSize, computeStarWeek, repoUnchanged, gitInfoFor, manifestCliDetail, classifyCli, detectCliLocal, detectCliRemote, ownerOnlyEnabled, maskLocalPath, unmaskLocalPath, appendAudit, loadAuditRows } from "../scripts/scan-core.mjs";
+import { ciStateOf, relTime, esc, fullTime, renderDashboard, scoreOf, gradeOf, applyJq, parseRemoteUrl, findGitRepos, matchLocalToRemote, applyLocalTotals, fmtSize, computeStarWeek, repoCacheKey, repoUnchanged, gitInfoFor, manifestCliDetail, classifyCli, detectCliLocal, detectCliRemote, ownerOnlyEnabled, maskLocalPath, unmaskLocalPath, appendAudit, loadAuditRows } from "../scripts/scan-core.mjs";
 import * as displayFormat from "../assets/display-format.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, unlinkSync } from "node:fs";
 import { createHmac } from "node:crypto";
@@ -429,17 +429,35 @@ test("renderDashboard:分支标注本地/远程（表头、单元格与样式）
   assert.ok(gitInfoFor.toString().includes("for-each-ref"), "本地扫描应采集全部本地/远程跟踪分支（for-each-ref）");
 });
 
-test("repoUnchanged：listing 级字段全等且 CI 不在运行中 → 视为无变化", () => {
-  const prev = { pushedAt: "p", stars: 1, forks: 0, openIssues: 2, openPRs: 0, branches: 1, releases: 0, isArchived: false, visibility: "PUBLIC", ci: { cls: "ok" }, cli: { state: "无", detail: null, src: "remote" } };
-  const next = { pushedAt: "p", stars: 1, forks: 0, openIssues: 2, openPRs: 0, branches: 1, releases: 0, isArchived: false, visibility: "PUBLIC" };
-  assert.equal(repoUnchanged(prev, next), true, "完全一致应判定无变化");
-  assert.equal(repoUnchanged(prev, { ...next, stars: 2 }), false, "star 变化应视为有变更");
-  assert.equal(repoUnchanged(prev, { ...next, pushedAt: "q" }), false, "push 变化应视为有变更");
-  assert.equal(repoUnchanged(prev, { ...next, openIssues: 3 }), false, "issue 数变化应视为有变更");
-  assert.equal(repoUnchanged(prev, { ...next, releases: 1 }), false, "发布数变化应视为有变更");
-  assert.equal(repoUnchanged(prev, { ...next, visibility: "PRIVATE" }), false, "可见性变化应视为有变更");
-  assert.equal(repoUnchanged(null, next), false, "无上次快照应视为有变更");
-  assert.equal(repoUnchanged({ ...prev, ci: { cls: "running" } }, next), false, "CI 运行中应重查");
+test("repoUnchanged：缓存键匹配、listing 全等且 CI 在新鲜期内 → 复用", () => {
+  const now = Date.parse("2026-11-28T00:00:00.000Z");
+  const cacheKey = repoCacheKey("octo", "https://github.com/octo/demo", false);
+  const prev = { cacheKey, ciCheckedAt: "2026-11-28T00:00:00.000Z", pushedAt: "p", stars: 1, forks: 0, openIssues: 2, openPRs: 0, branches: 1, releases: 0, isArchived: false, visibility: "PUBLIC", ci: { cls: "ok" }, cli: { state: "无", detail: null, src: "remote" } };
+  const next = { cacheKey, pushedAt: "p", stars: 1, forks: 0, openIssues: 2, openPRs: 0, branches: 1, releases: 0, isArchived: false, visibility: "PUBLIC" };
+  assert.equal(repoUnchanged(prev, next, { now }), true, "完全一致应判定无变化");
+  assert.equal(repoUnchanged(prev, { ...next, stars: 2 }, { now }), false, "star 变化应视为有变更");
+  assert.equal(repoUnchanged(prev, { ...next, pushedAt: "q" }, { now }), false, "push 变化应视为有变更");
+  assert.equal(repoUnchanged(prev, { ...next, openIssues: 3 }, { now }), false, "issue 数变化应视为有变更");
+  assert.equal(repoUnchanged(prev, { ...next, releases: 1 }, { now }), false, "发布数变化应视为有变更");
+  assert.equal(repoUnchanged(prev, { ...next, visibility: "PRIVATE" }, { now }), false, "可见性变化应视为有变更");
+  assert.equal(repoUnchanged(prev, { ...next, cacheKey: repoCacheKey("other", "https://github.com/octo/demo", false) }, { now }), false, "缓存键不同必须深扫");
+  assert.equal(repoUnchanged({ ...prev, ciCheckedAt: "2026-11-27T23:00:00.000Z" }, next, { now }), false, "CI 检查超过 30 分钟必须深扫");
+  assert.equal(repoUnchanged({ ...prev, ciCheckedAt: "2026-11-27T23:30:00.000Z" }, next, { now }), true, "CI 检查恰好 30 分钟仍可复用");
+  assert.equal(repoUnchanged({ ...prev, ciCheckedAt: null }, next, { now }), false, "旧快照缺 CI 检查时间必须深扫");
+  const legacyPrev = { ...prev };
+  delete legacyPrev.cacheKey;
+  assert.equal(repoUnchanged(legacyPrev, next, { now }), false, "旧快照缺缓存键必须深扫一次");
+  assert.equal(repoUnchanged(null, next, { now }), false, "无上次快照应视为有变更");
+  assert.equal(repoUnchanged({ ...prev, ci: { cls: "running" } }, next, { now }), false, "CI 运行中应重查");
+});
+
+test("repoCacheKey：账号、仓库与流量模式隔离，大小写与尾斜杠稳定", () => {
+  const a = repoCacheKey("Octo", "https://github.com/Octo/Demo/", false);
+  assert.equal(a, repoCacheKey("octo", "https://github.com/octo/demo", false));
+  assert.notEqual(a, repoCacheKey("other", "https://github.com/octo/demo", false));
+  assert.notEqual(a, repoCacheKey("octo", "https://github.com/octo/other", false));
+  assert.notEqual(a, repoCacheKey("octo", "https://github.com/octo/demo", true));
+  assert.match(a, /^v2\|schema3\|/);
 });
 
 test("renderDashboard：脚本应接入 scanInfo 与 /api/status（先探测再扫描 + 后台刷新）", () => {
@@ -513,10 +531,12 @@ test("detectCliRemote：树内 cli 文件 / 清单 / 脚本目录", () => {
 });
 
 test("repoUnchanged：旧快照缺 CLI 结果 → 视为有变更（触发一次深扫补列）", () => {
-  const base = { pushedAt: "t", stars: 0, forks: 0, openIssues: 0, openPRs: 0, branches: 1, branchNames: ["main"], releases: 0, isArchived: false, visibility: "PUBLIC", ci: { cls: "ok" } };
-  const next = { pushedAt: "t", stars: 0, forks: 0, openIssues: 0, openPRs: 0, branches: 1, branchNames: ["main"], releases: 0, isArchived: false, visibility: "PUBLIC", ci: { cls: "ok" } };
-  assert.equal(repoUnchanged({ ...base, cli: { state: "无", detail: null, src: "remote" } }, next), true);
-  assert.equal(repoUnchanged(base, next), false); // 无 cli 字段 → 深扫
+  const now = Date.parse("2026-11-28T00:00:00.000Z");
+  const cacheKey = repoCacheKey("octo", "https://github.com/octo/demo", false);
+  const base = { cacheKey, ciCheckedAt: "2026-11-28T00:00:00.000Z", pushedAt: "t", stars: 0, forks: 0, openIssues: 0, openPRs: 0, branches: 1, branchNames: ["main"], releases: 0, isArchived: false, visibility: "PUBLIC", ci: { cls: "ok" } };
+  const next = { ...base };
+  assert.equal(repoUnchanged({ ...base, cli: { state: "无", detail: null, src: "remote" } }, next, { now }), true);
+  assert.equal(repoUnchanged(base, next, { now }), false);
 });
 
 test("renderDashboard:CLI 列已接入表头与脚本", () => {

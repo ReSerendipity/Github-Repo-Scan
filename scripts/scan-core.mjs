@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { HERE, fmtSize, readLocalConfig, writeLocalConfig, ownerOnlyEnabled, defaultLocalRoots, maskLocalPath, unmaskLocalPath } from "./shared.mjs";
 import { renderDashboard } from "./render-dashboard.mjs";
 import { execFileP, pool, applyJq, directApi, setHttpsTransport, ghAsync } from "./github-fetch.mjs";
+import { repoCacheKey, repoUnchanged } from "./incremental-cache.mjs";
 // 展示/评分口径唯一来源（债 #11）：esc/relTime/fullTime/scoreOf/gradeOf 只活在 assets/display-format.mjs，
 // 服务端 import 后原样 re-export，浏览器端由 render-dashboard 注入同一份文本，两侧不能再各自持有副本。
 import { esc, relTime, fullTime, scoreOf, gradeOf } from "../assets/display-format.mjs";
@@ -16,13 +17,13 @@ import { esc, relTime, fullTime, scoreOf, gradeOf } from "../assets/display-form
 export { HERE, fmtSize, readLocalConfig, writeLocalConfig, ownerOnlyEnabled, defaultLocalRoots, maskLocalPath, unmaskLocalPath, renderDashboard };
 export { esc, relTime, fullTime, scoreOf, gradeOf };
 export { execFileP, pool, applyJq, directApi, setHttpsTransport, ghAsync };
+export { repoCacheKey, repoUnchanged };
 // 债 #9 逐域外提后的门面再导出（BM-4）：D3 CLI 检测 / D7 Star 历史 / D9 审计日志的**实现**已不在本文件，
 // 外部消费者（scan.mjs / server.mjs / tests）继续从本入口取这 7 个符号，签名与行为不变。
 export { manifestCliDetail, classifyCli, detectCliLocal, detectCliRemote };
 export { loadStarHistory, recordStarHistory, computeStarWeek };
 export { loadAuditRows, appendAudit };
 // 置 SCAN_WITH_TRAFFIC=1 时额外拉取每仓近 14 天流量（views/clones，各 +1 次 REST 调用，需 push 权限）
-const WITH_TRAFFIC = process.env.SCAN_WITH_TRAFFIC === "1";
 
 /* ---------------- 本地 Git 仓库扫描（读本机 .git，不联网、不依赖 gh） ---------------- */
 const SKIP_DIRS = new Set([
@@ -344,27 +345,9 @@ const QUERY_PAGE = /* GraphQL */ `
   }`;
 
 /* ---------------- 数据采集（分页 + 并行 + 增量） ---------------- */
-// 变更探测：判断某仓库相对上次快照是否「无变化」（listing 级字段全等，且 CI 不在运行中）
-// next 为本次 GraphQL 列表项归一化后的摘要；prevRow 为上次快照的行对象
-export function repoUnchanged(prevRow, next) {
-  if (!prevRow) return false;
-  return prevRow.pushedAt === next.pushedAt
-    && prevRow.stars === next.stars
-    && prevRow.forks === next.forks
-    && prevRow.openIssues === next.openIssues
-    && prevRow.openPRs === next.openPRs
-    && prevRow.branches === next.branches
-    && (prevRow.branchNames || []).join("\n") === (next.branchNames || []).join("\n") // 分支名单变化（新增/改名/删除）视为有变更
-    && prevRow.releases === next.releases
-    && prevRow.isArchived === next.isArchived
-  && prevRow.visibility === next.visibility
-  && !!prevRow.cli // 旧快照缺 CLI 检测结果 → 视为有变更，深扫一次后随 pushedAt 缓存
-  && !(prevRow.fetchErrors && prevRow.fetchErrors.length) // 上次有字段没取到 ⇒ 必须重扫，别把失败当事实缓存
-  && (!prevRow.ci || prevRow.ci.cls !== "running"); // CI 运行中的仓库需重查（可能刚出结果）
-}
-
 export async function collectData(ownerArg, opts = {}) {
   const scanStart = Date.now();
+  const withTraffic = process.env.SCAN_WITH_TRAFFIC === "1";
   const owner = ownerArg || (await ghAsync(["api", "user", "--jq", ".login"]));
   console.log("▸ 账号：" + owner);
 
@@ -395,7 +378,10 @@ export async function collectData(ownerArg, opts = {}) {
 
   // 2. 上一次快照（用于许可证链接增量复用：pushedAt 未变 → LICENSE 文件未变）
   let prev = null;
-  try { prev = JSON.parse(readFileSync(join(HERE, "scan-data.json"), "utf8")); } catch { /* 无快照则全量 */ }
+  if (Object.prototype.hasOwnProperty.call(opts, "snapshot")) prev = opts.snapshot;
+  else {
+    try { prev = JSON.parse(readFileSync(join(HERE, "scan-data.json"), "utf8")); } catch { /* 无快照则全量 */ }
+  }
   const prevByName = new Map(((prev && prev.rows) || []).map((r) => [r.name, r]));
 
   // 3. 先探测变更，再决定是否深度拉取：
@@ -408,6 +394,7 @@ export async function collectData(ownerArg, opts = {}) {
   const rows = await pool(repos, 8, async (r) => {
     const p = prevByName.get(r.name);
     const next = {
+      cacheKey: repoCacheKey(owner, r.url, withTraffic),
       pushedAt: r.pushedAt,
       stars: r.stargazerCount,
       forks: r.forkCount,
@@ -425,6 +412,9 @@ export async function collectData(ownerArg, opts = {}) {
       const lic0 = r.licenseInfo;
       return {
         ...p,
+        cacheKey: next.cacheKey,
+        ciCheckedAt: p.ciCheckedAt,
+        traffic: withTraffic ? p.traffic : null,
         url: r.url,
         description: r.description ?? "",
         visibility: r.visibility,
@@ -455,7 +445,7 @@ export async function collectData(ownerArg, opts = {}) {
     const fetchErrors = [];
     let licenseUrl = null;
     if (r.licenseInfo) {
-      if (p && p.pushedAt === r.pushedAt && p.licenseUrl) {
+      if (p && p.cacheKey === next.cacheKey && p.pushedAt === r.pushedAt && p.licenseUrl) {
         licenseUrl = p.licenseUrl; // 增量复用
       } else {
         try {
@@ -465,14 +455,16 @@ export async function collectData(ownerArg, opts = {}) {
     }
 
     let runs = [];
+    let ciCheckedAt = null;
     try {
       runs = JSON.parse(await ghAsync(["api", "repos/" + owner + "/" + r.name + "/actions/runs?per_page=5"])).workflow_runs ?? [];
+      ciCheckedAt = new Date().toISOString();
     } catch { fetchErrors.push("actions"); /* Actions API 不可用 ⇒ 记未取到，不记「无 CI」 */ }
     const run = runs[0] ?? null;
     const trend = runs.slice().reverse().map((x) => ({ s: x.status, c: x.conclusion, at: x.created_at })); // 旧 → 新
 
     let traffic = null;
-    if (WITH_TRAFFIC) {
+    if (withTraffic) {
       try {
         const v = JSON.parse(await ghAsync(["api", "repos/" + owner + "/" + r.name + "/traffic/views"]));
         const c = JSON.parse(await ghAsync(["api", "repos/" + owner + "/" + r.name + "/traffic/clones"]));
@@ -518,6 +510,8 @@ export async function collectData(ownerArg, opts = {}) {
     const lic = r.licenseInfo;
     return {
       name: r.name,
+      cacheKey: next.cacheKey,
+      ciCheckedAt,
       url: r.url,
       description: r.description ?? "",
       visibility: r.visibility,

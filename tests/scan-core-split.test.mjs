@@ -1,4 +1,4 @@
-// 债 #9 拆分门禁：scan-core.mjs 的 D3 / D7 / D9 已外提，这份用例钉「外提是真外提」而不是把实现复制一份留在原处。
+// 债 #9 拆分门禁：scan-core.mjs 的 D3 / D4 / D7 / D9 已外提，这份用例钉「外提是真外提」而不是把实现复制一份留在原处。
 //
 // 为什么需要这份用例（而不是靠 core.test.mjs 的既有 77 条）：
 // - 既有用例全部从 `scripts/scan-core.mjs` 取符号，它们只能证明**门面**还工作，证明不了实现已经搬走；
@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import * as core from "../scripts/scan-core.mjs";
 import * as cliDetect from "../scripts/cli-detect.mjs";
+import * as incrementalCache from "../scripts/incremental-cache.mjs";
 import * as starHistory from "../scripts/star-history.mjs";
 import * as auditLog from "../scripts/audit-log.mjs";
 
@@ -20,14 +21,16 @@ const HERE = new URL("..", import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, HERE), "utf8");
 
 const D3 = ["manifestCliDetail", "classifyCli", "detectCliLocal", "detectCliRemote"];
+const D4 = ["repoCacheKey", "repoUnchanged"];
 const D7 = ["loadStarHistory", "recordStarHistory", "computeStarWeek"];
 const D9 = ["loadAuditRows", "appendAudit"];
 
 /* ---------------- ① 身份：门面转发的是同一对象，不是同名副本 ---------------- */
 
-test("D3/D7/D9 九个符号在 scan-core 上就是新模块的同一函数对象（不是复制一份）", () => {
+test("D3/D4/D7/D9 十一个符号在 scan-core 上就是新模块的同一函数对象（不是复制一份）", () => {
   const pairs = [
     ...D3.map((n) => [n, cliDetect]),
+    ...D4.map((n) => [n, incrementalCache]),
     ...D7.map((n) => [n, starHistory]),
     ...D9.map((n) => [n, auditLog]),
   ];
@@ -39,15 +42,16 @@ test("D3/D7/D9 九个符号在 scan-core 上就是新模块的同一函数对象
 
 test("外提模块导出的符号数固定，避免顺手把私有不变量漏成公共 API", () => {
   assert.deepEqual(Object.keys(cliDetect).sort(), [...D3, "CLI_MANIFESTS"].sort());
+  assert.deepEqual(Object.keys(incrementalCache).sort(), [...D4].sort());
   assert.deepEqual(Object.keys(starHistory).sort(), [...D7].sort());
   assert.deepEqual(Object.keys(auditLog).sort(), [...D9].sort());
 });
 
 /* ---------------- ② 结构：定义不在 scan-core，模块不反向依赖、不触网 ---------------- */
 
-test("scan-core.mjs 里不再留 D3/D7/D9 的任何本地定义（防「复制式拆分」）", () => {
+test("scan-core.mjs 里不再留 D3/D4/D7/D9 的任何本地定义（防「复制式拆分」）", () => {
   const src = read("scripts/scan-core.mjs");
-  for (const name of [...D3, ...D7, ...D9]) {
+  for (const name of [...D3, ...D4, ...D7, ...D9]) {
     const re = new RegExp(`(^|\\n)\\s*(export\\s+)?function\\s+${name}\\b`);
     assert.ok(!re.test(src), `scan-core.mjs 仍定义 ${name}：实现没搬走`);
   }
@@ -55,21 +59,21 @@ test("scan-core.mjs 里不再留 D3/D7/D9 的任何本地定义（防「复制�
   assert.ok(!/const\s+CLI_MANIFESTS\b/.test(src), "scan-core.mjs 仍自带 CLI_MANIFESTS 副本，口径会分叉");
 });
 
-test("三个外提模块不得反向 import scan-core（防环）", () => {
-  for (const rel of ["scripts/cli-detect.mjs", "scripts/star-history.mjs", "scripts/audit-log.mjs"]) {
+test("四个外提模块不得反向 import scan-core（防环）", () => {
+  for (const rel of ["scripts/cli-detect.mjs", "scripts/incremental-cache.mjs", "scripts/star-history.mjs", "scripts/audit-log.mjs"]) {
     assert.ok(!read(rel).includes('from "./scan-core.mjs"'), `${rel} 反向依赖 scan-core，会形成环`);
   }
 });
 
-test("BM-1：三个外提模块不得触网或调 gh/git（它们都是纯本地域）", () => {
+test("BM-1：四个外提模块不得触网或调 gh/git（它们都是纯本地域）", () => {
   const banned = [/node:https/, /node:http\b/, /execFile/, /spawnSync/, /\bghAsync\b/, /github-fetch/];
-  for (const rel of ["scripts/cli-detect.mjs", "scripts/star-history.mjs", "scripts/audit-log.mjs"]) {
+  for (const rel of ["scripts/cli-detect.mjs", "scripts/incremental-cache.mjs", "scripts/star-history.mjs", "scripts/audit-log.mjs"]) {
     const src = read(rel);
     for (const re of banned) assert.ok(!re.test(src), `${rel} 命中 ${re}：纯本地域引入了 IO/网络依赖`);
   }
 });
 
-test("行数棘轮：scan-core.mjs ≤ 700 行（D3/D7/D9 外提后 689，回填即红）", () => {
+test("行数棘轮：scan-core.mjs ≤ 700 行（D3/D4/D7/D9 外提后 687，回填即红）", () => {
   const lines = read("scripts/scan-core.mjs").split("\n").length - 1;
   assert.ok(lines <= 700, `scan-core.mjs 现 ${lines} 行，超过 700 行棘轮——是否又把实现搬回来了？`);
 });

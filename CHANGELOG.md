@@ -8,10 +8,11 @@
 `ReSerendipity/.github` 治理规范 §10.2 及本仓 `docs/release-governance.md`
 （§1 版本号规范 / §2 CHANGELOG 管理）一致。
 
-**当前状态（2026-10-18 于默认分支 `main` 实测）**：本仓**尚无任何 Git tag 或 GitHub
-Release** —— `gh api repos/ReSerendipity/Github-Repo-Scan/tags` 与
+**当前状态（2026-10-18 于默认分支 `main` 实测远端）**：本仓**远端尚无任何 SemVer tag 或 GitHub
+Release** —— 当时 `gh api repos/ReSerendipity/Github-Repo-Scan/tags` 与
 `repos/ReSerendipity/Github-Repo-Scan/releases` 均返回空数组，`git ls-remote --tags`
-亦无输出。因此本文件当前**只有 `[Unreleased]` 一节，不含任何已发布版本段**。
+亦无输出。本地另有 6 个非 SemVer 治理标记 tag（`v29-p1-1`…`v29-p1-5`、
+`v29-remediate-start`），非发布基线。因此本文件当前**只有 `[Unreleased]` 一节，不含任何已发布版本段**。
 按治理规范「发版时 `[Unreleased]` → `[VERSION] - YYYY-MM-DD`」，待首个 SemVer 发布
 （本地 `git tag vX.Y.Z` → `git push origin vX.Y.Z` 触发 `.github/workflows/release.yml`）
 时，再把本节迁移为对应的版本段。

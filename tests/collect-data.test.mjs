@@ -7,23 +7,26 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { collectData, ghAsync, setHttpsTransport, repoUnchanged } from "../scripts/scan-core.mjs";
+import { collectData, ghAsync, setHttpsTransport, repoCacheKey, repoUnchanged } from "../scripts/scan-core.mjs";
 
 const REAL_PATH = process.env.PATH;
 const REAL_TOKEN = process.env.GH_TOKEN;
 const REAL_GITHUB_TOKEN = process.env.GITHUB_TOKEN;
 const REAL_TLS = process.env.SCAN_INSECURE_TLS;
+const REAL_TRAFFIC = process.env.SCAN_WITH_TRAFFIC;
 
 /* 保存现场并在用例后恢复：PATH 隔离 + 凭据 + 传输层注入三件套 */
 function isolate(t) {
   const sandbox = mkdtempSync(join(tmpdir(), "ghrs-isolate-"));
   process.env.PATH = sandbox; // 空目录：gh / git 均不可执行 → execFile ENOENT
   delete process.env.SCAN_INSECURE_TLS;
+  delete process.env.SCAN_WITH_TRAFFIC;
   t.after(() => {
     process.env.PATH = REAL_PATH;
     if (REAL_TOKEN === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = REAL_TOKEN;
     if (REAL_GITHUB_TOKEN === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = REAL_GITHUB_TOKEN;
     if (REAL_TLS === undefined) delete process.env.SCAN_INSECURE_TLS; else process.env.SCAN_INSECURE_TLS = REAL_TLS;
+    if (REAL_TRAFFIC === undefined) delete process.env.SCAN_WITH_TRAFFIC; else process.env.SCAN_WITH_TRAFFIC = REAL_TRAFFIC;
     rmSync(sandbox, { recursive: true, force: true });
   });
   return sandbox;
@@ -67,6 +70,29 @@ const REPO_NODE = {
   issues: { totalCount: 2 }, pullRequests: { totalCount: 1 }, refs: { totalCount: 1, nodes: [{ name: "main" }] },
   releases: { totalCount: 0 }, latestRelease: null,
 };
+
+function cachedRow(owner, overrides = {}) {
+  return {
+    name: REPO_NODE.name,
+    url: `https://github.com/${owner}/${REPO_NODE.name}`,
+    cacheKey: repoCacheKey(owner, `https://github.com/${owner}/${REPO_NODE.name}`, false),
+    ciCheckedAt: new Date().toISOString(),
+    pushedAt: REPO_NODE.pushedAt,
+    stars: REPO_NODE.stargazerCount,
+    forks: REPO_NODE.forkCount,
+    openIssues: REPO_NODE.issues.totalCount,
+    openPRs: REPO_NODE.pullRequests.totalCount,
+    branches: REPO_NODE.refs.totalCount,
+    branchNames: ["main"],
+    releases: 0,
+    isArchived: false,
+    visibility: "PUBLIC",
+    ci: { state: "无 CI 记录", cls: "none", workflow: null, ref: null, ranAt: null, url: null, trend: [] },
+    cli: { state: "无", detail: null, src: "remote" },
+    traffic: null,
+    ...overrides,
+  };
+}
 
 /* ---------------- ghAsync 降级决策链 ---------------- */
 
@@ -127,6 +153,111 @@ test("collectData：单页单仓全量编排的字段契约与 scanInfo 统计",
   assert.equal(state.requests.length, 5, "实际请求序（显式 owner 跳过 /user 探测）：" + state.requests.map((r) => r.url).join(", "));
 });
 
+test("collectData：同账号新鲜缓存完全复用，只发 listing 与配额请求", async (t) => {
+  isolate(t);
+  setToken("test-token");
+  const prevRow = cachedRow("octo");
+  const state = scriptHttps(t, [
+    { match: (u) => u.includes("/graphql"), status: 200, text: JSON.stringify({
+        data: { user: { login: "octo", avatarUrl: "", repositories: {
+          totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [REPO_NODE] } } } }) },
+    { match: (u) => u.includes("/rate_limit"), status: 200, text: JSON.stringify({ resources: { core: { limit: 5000, remaining: 4999, reset: 1789999999 } } }) },
+  ]);
+  const data = await collectData("octo", { local: false, snapshot: { rows: [prevRow] } });
+  assert.equal(data.scanInfo.mode, "reuse");
+  assert.equal(data.scanInfo.deepScanned, 0);
+  assert.equal(data.scanInfo.reused, 1);
+  assert.equal(data.rows[0].ciCheckedAt, prevRow.ciCheckedAt);
+  assert.equal(state.requests.length, 2, "复用仓不得请求 Actions/提交/文件树");
+});
+
+test("collectData：跨账号同名仓不得复用旧缓存", async (t) => {
+  isolate(t);
+  setToken("test-token");
+  const otherNode = { ...REPO_NODE, url: "https://github.com/other/demo-collect", licenseInfo: { spdxId: "MIT", name: "MIT License" } };
+  const state = scriptHttps(t, [
+    { match: (u) => u.includes("/graphql"), status: 200, text: JSON.stringify({
+        data: { user: { login: "other", avatarUrl: "", repositories: {
+          totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [otherNode] } } } }) },
+    { match: (u) => u.includes("/license"), status: 200, text: JSON.stringify({ html_url: "https://github.com/other/demo-collect/blob/main/LICENSE" }) },
+    { match: (u) => u.includes("/actions/runs"), status: 200, text: JSON.stringify({ workflow_runs: [] }) },
+    { match: (u) => u.includes("/commits"), status: 200, text: JSON.stringify([]) },
+    { match: (u) => u.includes("/git/trees"), status: 200, text: JSON.stringify({ tree: [] }) },
+    { match: (u) => u.includes("/rate_limit"), status: 200, text: JSON.stringify({ resources: { core: { limit: 5000, remaining: 4999, reset: 1789999999 } } }) },
+  ]);
+  const prevRow = cachedRow("octo", { licenseUrl: "https://github.com/octo/demo-collect/blob/main/LICENSE" });
+  const data = await collectData("other", { local: false, snapshot: { rows: [prevRow] } });
+  assert.equal(data.scanInfo.deepScanned, 1);
+  assert.equal(data.rows[0].cacheKey, repoCacheKey("other", otherNode.url, false));
+  assert.equal(data.rows[0].licenseUrl, "https://github.com/other/demo-collect/blob/main/LICENSE");
+  assert.ok(state.requests.some((r) => r.url.includes("/actions/runs")), "跨账号必须重新拉取明细");
+  assert.ok(state.requests.some((r) => r.url.includes("/license")), "跨账号不得继承旧许可证链接");
+});
+
+test("collectData：CI 检查超时后即使 listing 未变也重新深扫", async (t) => {
+  isolate(t);
+  setToken("test-token");
+  const prevRow = cachedRow("octo", { ciCheckedAt: new Date(Date.now() - 31 * 60 * 1000).toISOString() });
+  scriptHttps(t, [
+    { match: (u) => u.includes("/graphql"), status: 200, text: JSON.stringify({
+        data: { user: { login: "octo", avatarUrl: "", repositories: {
+          totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [REPO_NODE] } } } }) },
+    { match: (u) => u.includes("/actions/runs"), status: 200, text: JSON.stringify({ workflow_runs: [] }) },
+    { match: (u) => u.includes("/commits"), status: 200, text: JSON.stringify([]) },
+    { match: (u) => u.includes("/git/trees"), status: 200, text: JSON.stringify({ tree: [] }) },
+    { match: (u) => u.includes("/rate_limit"), status: 200, text: JSON.stringify({ resources: { core: { limit: 5000, remaining: 4999, reset: 1789999999 } } }) },
+  ]);
+  const data = await collectData("octo", { local: false, snapshot: { rows: [prevRow] } });
+  assert.equal(data.scanInfo.mode, "incremental");
+  assert.equal(data.scanInfo.deepScanned, 1);
+  assert.ok(Date.parse(data.rows[0].ciCheckedAt) > Date.parse(prevRow.ciCheckedAt));
+});
+
+test("collectData：流量开关变化会使缓存失效并重采流量", async (t) => {
+  isolate(t);
+  setToken("test-token");
+  process.env.SCAN_WITH_TRAFFIC = "1";
+  const prevRow = cachedRow("octo", { traffic: { views: 99, viewUniques: 9, clones: 8, cloneUniques: 7 } });
+  scriptHttps(t, [
+    { match: (u) => u.includes("/graphql"), status: 200, text: JSON.stringify({
+        data: { user: { login: "octo", avatarUrl: "", repositories: {
+          totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [REPO_NODE] } } } }) },
+    { match: (u) => u.includes("/actions/runs"), status: 200, text: JSON.stringify({ workflow_runs: [] }) },
+    { match: (u) => u.includes("/traffic/views"), status: 200, text: JSON.stringify({ views: [{ count: 2, uniques: 1 }] }) },
+    { match: (u) => u.includes("/traffic/clones"), status: 200, text: JSON.stringify({ clones: [{ count: 3, uniques: 2 }] }) },
+    { match: (u) => u.includes("/commits"), status: 200, text: JSON.stringify([]) },
+    { match: (u) => u.includes("/git/trees"), status: 200, text: JSON.stringify({ tree: [] }) },
+    { match: (u) => u.includes("/rate_limit"), status: 200, text: JSON.stringify({ resources: { core: { limit: 5000, remaining: 4999, reset: 1789999999 } } }) },
+  ]);
+  const data = await collectData("octo", { local: false, snapshot: { rows: [prevRow] } });
+  assert.equal(data.scanInfo.deepScanned, 1);
+  assert.deepEqual(data.rows[0].traffic, { views: 2, viewUniques: 1, clones: 3, cloneUniques: 2 });
+  assert.equal(data.rows[0].cacheKey, repoCacheKey("octo", REPO_NODE.url, true));
+});
+
+test("collectData：关闭流量后不得继承旧流量", async (t) => {
+  isolate(t);
+  setToken("test-token");
+  const prevRow = cachedRow("octo", {
+    cacheKey: repoCacheKey("octo", REPO_NODE.url, true),
+    traffic: { views: 99, viewUniques: 9, clones: 8, cloneUniques: 7 },
+  });
+  const state = scriptHttps(t, [
+    { match: (u) => u.includes("/graphql"), status: 200, text: JSON.stringify({
+        data: { user: { login: "octo", avatarUrl: "", repositories: {
+          totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [REPO_NODE] } } } }) },
+    { match: (u) => u.includes("/actions/runs"), status: 200, text: JSON.stringify({ workflow_runs: [] }) },
+    { match: (u) => u.includes("/commits"), status: 200, text: JSON.stringify([]) },
+    { match: (u) => u.includes("/git/trees"), status: 200, text: JSON.stringify({ tree: [] }) },
+    { match: (u) => u.includes("/rate_limit"), status: 200, text: JSON.stringify({ resources: { core: { limit: 5000, remaining: 4999, reset: 1789999999 } } }) },
+  ]);
+  const data = await collectData("octo", { local: false, snapshot: { rows: [prevRow] } });
+  assert.equal(data.scanInfo.deepScanned, 1);
+  assert.equal(data.rows[0].traffic, null);
+  assert.equal(data.rows[0].cacheKey, repoCacheKey("octo", REPO_NODE.url, false));
+  assert.ok(!state.requests.some((r) => r.url.includes("/traffic/")), "关闭流量时不得请求流量接口");
+});
+
 /* ---------------- 降级留痕：失败与「真的没有」必须可区分，且不得被增量复用固化 ---------------- */
 
 test("collectData：Actions 接口失败 → 该行标记 fetchErrors，且不会被判为可复用", async (t) => {
@@ -149,7 +280,7 @@ test("collectData：Actions 接口失败 → 该行标记 fetchErrors，且不�
 
   // 同一行再来一次：列表字段没变，但上次有字段没取到 ⇒ 必须重扫，不能把失败结论缓存成事实
   assert.equal(repoUnchanged(row, { ...row }), false, "有 fetchErrors 的行不得判为可复用");
-  const clean = { ...row };
+  const clean = { ...row, ciCheckedAt: new Date().toISOString() };
   delete clean.fetchErrors;
-  assert.equal(repoUnchanged(clean, clean), true, "无失败标记的同构行仍应按原口径复用");
+  assert.equal(repoUnchanged(clean, clean), true, "无失败标记且 CI 检查时间新鲜的同构行仍应按原口径复用");
 });
