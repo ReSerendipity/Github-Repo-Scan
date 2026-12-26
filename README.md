@@ -94,7 +94,6 @@ Windows 用户可直接双击 `启动面板.bat`。常用命令：
 |---|---|---|
 | `git` | **2.30**（验证 2.55.0） | 用到 `git -C <path>`、`for-each-ref --format`、`rev-list --count`、`log --since`；2.30 起这些子命令与输出格式在三大平台一致 |
 | `gh` | **2.40**（验证 2.98.0） | 用到 `gh api`（含 `--jq`）与 `gh auth token`；2.40 起 `gh api` 的 `--jq`/`-f` 参数已稳定 |
-| `python` | **3.9**（验证 3.12.10） | **可选**：仅 `scripts/modelscope.mjs` 解析 pickle 化的 CookieJar 时调用；缺失时该路径自动跳过，不影响 GitHub 扫描 |
 
 缺少 `git` 时远程扫描仍可跑（本地对照降级为「跳过」）；缺少 `gh` 时回落到 `GH_TOKEN` 直连。
 

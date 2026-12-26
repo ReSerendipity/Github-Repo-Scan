@@ -23,8 +23,7 @@ Github-Repo-Scan/
 │  ├─ star-history.mjs         Star 历史与周增
 │  ├─ audit-log.mjs            JSONL 审计与 HMAC
 │  ├─ shared.mjs               仓根、配置、路径脱敏、CLI 参数
-│  ├─ render-dashboard.mjs     HTML 模板与脚本注入
-│  └─ modelscope.mjs           独立 ModelScope 余额取数与缓存
+│  └─ render-dashboard.mjs     HTML 模板与脚本注入
 ├─ assets/
 │  ├─ dashboard-client.js      浏览器交互
 │  └─ display-format.mjs       展示与健康分纯函数（服务端/浏览器同源）
@@ -88,8 +87,6 @@ dashboard-client.js
 | `node scripts/server.mjs --scan-on-start=off --no-open` | 启动本身否 | 视页面 API 调用而定 |
 | `node --test` | 否 | 仅系统临时 fixture |
 | `node --check scripts/scan-core.mjs` | 否 | 否 |
-| `node scripts/modelscope.mjs` | 默认读缓存 | 通常否 |
-| `node scripts/modelscope.mjs --refresh` | 是 | `modelscope-moli.json` |
 
 常用启动方式：
 
@@ -220,4 +217,3 @@ v2|schema3|<owner 小写>|<repoUrl 小写且去尾斜杠>|no-traffic
 - GitHub token 只从 `gh` keyring 或环境变量读取，不主动写入磁盘。
 - 不要把 token 放进 Git remote URL；当前版本尚未清理 remote URL 中的 userinfo。
 - `scan-data.json` 可能包含私有仓库元数据与本地路径；对外分享或提交前需确认快照内容。
-- ModelScope 支持环境变量 Bearer，不建议把 token 写入 `scan-config.json`。

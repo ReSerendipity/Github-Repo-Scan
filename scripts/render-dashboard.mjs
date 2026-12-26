@@ -84,17 +84,6 @@ export function renderDashboard(data) {
   }
   .toolbar input[type="search"] { min-width: 230px; }
   .toolbar input:focus, .toolbar select:focus { outline: none; border-color: var(--accent); }
-  /* 魔搭社区魔粒余额条（与 GitHub 扫描解耦的独立小组件） */
-  .moli-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; padding: 8px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--muted); }
-  .moli-bar .moli-val { font-size: 18px; font-weight: 700; color: var(--text); }
-  .moli-bar .moli-val small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 4px; }
-  .moli-bar .moli-sep { color: var(--border); margin: 0 2px; }
-  .moli-bar .moli-tag { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; }
-  .moli-bar .spacer { flex: 1; }
-  .moli-bar button { font-size: 12px; padding: 4px 12px; cursor: pointer; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font-family: inherit; }
-  .moli-bar button:hover { border-color: var(--accent); color: var(--accent); }
-  .moli-bar.err { color: #d97757; }
-  .moli-bar code { font-family: Consolas, "Cascadia Mono", monospace; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
   .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
   .chk input { accent-color: var(--accent); }
   .views-box { display: inline-flex; gap: 6px; align-items: center; }
@@ -298,12 +287,6 @@ export function renderDashboard(data) {
       <button id="themeBtn" class="btn icon" type="button" title="切换明暗主题" aria-label="切换明暗主题"></button>
     </div>
   </header>
-  <div class="moli-bar" id="moliBar" title="魔搭社区（ModelScope）魔粒余额，来自 /openapi/v1/magicubes/balance">
-    <span class="moli-tag">魔搭魔粒</span>
-    <span id="moliBody">载入中…</span>
-    <span class="spacer"></span>
-    <button id="moliRefresh" type="button" title="重新拉取魔粒余额（走 ModelScope 接口）">刷新</button>
-  </div>
   <div class="hint" id="scanHint"></div>
 
   <div class="agg-wrap" id="aggWrap">
