@@ -338,9 +338,11 @@ test("renderDashboard：内嵌客户端脚本必须是合法 JS（防模板字�
     }],
   };
   const html = renderDashboard(data);
-  const tags = html.match(/<script>[\s\S]*?<\/script>/g) || [];
+  const tags = html.match(/<script[^>]*>[\s\S]*?<\/script[^>]*>/gi) || [];
   assert.ok(tags.length >= 2, "应含数据块与客户端脚本两个 <script>");
   tags.forEach((s, i) => {
+    assert.equal(s.slice(0, 8), "<script>", "脚本块应以无属性的 <script> 起始");
+    assert.equal(s.slice(-9), "</script>", "脚本块应以纯 </script> 结束");
     const body = s.slice(8, -9);
     assert.doesNotThrow(() => new vm.Script(body, { filename: "block" + (i + 1) + ".js" }), "脚本块 " + (i + 1) + " 应语法合法");
   });
@@ -358,7 +360,7 @@ test("renderDashboard：客户端脚本不得调用未定义的服务端辅助�
     totals: { repos: 0, totalRepos: 0, stars: 0, forks: 0, openIssues: 0, openPRs: 0, releases: 0, ciDone: 0, ciOk: 0, sizeTotal: 0 },
     rows: [],
   });
-  const tags = html.match(/<script>[\s\S]*?<\/script>/g) || [];
+  const tags = html.match(/<script[^>]*>[\s\S]*?<\/script[^>]*>/gi) || [];
   const client = tags[tags.length - 1].slice(8, -9);
   // 同一页面里先出现的脚本块（data、display-format）也在全局作用域，客户端可合法调用其中的函数（债 #11）
   const preamble = tags.slice(0, -1).map((s) => s.slice(8, -9)).join("\n");
@@ -627,7 +629,7 @@ test("口径单一来源：页面注入顺序与浏览器全局可见性（债#1
     totals: { repos: 0, totalRepos: 0, stars: 0, forks: 0, openIssues: 0, openPRs: 0, releases: 0, ciDone: 0, ciOk: 0, sizeTotal: 0 },
     rows: [],
   });
-  const tags = html.match(/<script>[\s\S]*?<\/script>/g) || [];
+  const tags = html.match(/<script[^>]*>[\s\S]*?<\/script[^>]*>/gi) || [];
   // 数据块、共享口径块、客户端块三段都在
   assert.equal(tags.length, 3, "应恰好三个脚本块：数据 / 共享口径 / 客户端");
   const shared = tags[1].slice(8, -9);

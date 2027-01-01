@@ -41,7 +41,9 @@ export function appendAudit(entry, filePath = AUDIT_FILE) {
     const rows = loadAuditRows(filePath);
     rows.push(row);
     const kept = rows.slice(-AUDIT_MAX);
-    writeFileSync(filePath, kept.map((r) => JSON.stringify(r)).join("\n") + (kept.length ? "\n" : ""), "utf8");
+    const body = kept.map((r) => JSON.stringify(r)).join("\n") + (kept.length ? "\n" : "");
+    // mode 0600：仅属主可读写，避免落在共享临时目录时审计行被其他用户读取（js/insecure-temporary-file）
+    writeFileSync(filePath, body, { encoding: "utf8", mode: 0o600 });
     return row;
   } catch { return null; }
 }
